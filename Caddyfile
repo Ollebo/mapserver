@@ -1,0 +1,24 @@
+# The single public origin. With SITE_ADDRESS set to a hostname, Caddy gets a
+# Let's Encrypt certificate for it (ports 80 and 443 must be reachable).
+{$SITE_ADDRESS} {
+	# Only the tile routes: terracotta's other endpoints list every map.
+	@tiles path /tiles/rgb/* /tiles/singleband/*
+	handle @tiles {
+		uri strip_prefix /tiles
+		reverse_proxy terracotta:5000
+	}
+
+	# The addresses earlier releases published, without the /tiles prefix.
+	@oldtiles path /rgb/* /singleband/*
+	handle @oldtiles {
+		reverse_proxy terracotta:5000
+	}
+
+	handle /tiles/* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy map-server:8080
+	}
+}

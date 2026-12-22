@@ -1,22 +1,45 @@
-FROM ubuntu:24.04
+# The raster pipeline is map-maker's, copied from its image at a pinned commit so
+# the two never drift apart. To bump it: take the commit of a map-maker build on
+# main (`git -C map-maker rev-parse origin/main`), put it below, and run the
+# tests (see README, Development). Keep rasterio and terracotta in
+# code/requirements.txt in step with map-maker's requirements.txt.
+ARG MAPMAKER_SHA=164cb1947e9a291a35c7f6c74638f38c0046b76d
+FROM ghcr.io/ollebo/map-maker:${MAPMAKER_SHA} AS mapmaker
 
-EXPOSE 8080
+FROM ubuntu:24.04 AS app
+
+EXPOSE 8080 5000
 ENV LC_ALL=C.UTF-8
 ENV LANG=C.UTF-8
 ENV DEBIAN_FRONTEND=noninteractive
-
-RUN mkdir /code
-WORKDIR /code
+ENV PYTHONPATH=/code:/opt/mapmaker
+ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y python3-pip gdal-bin libgdal-dev python3-gdal \
     && rm -rf /var/lib/apt/lists/*
 
-COPY ./code/requirements.txt /code/
-RUN pip install -r /code/requirements.txt --break-system-packages --ignore-installed
+COPY ./code/requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt --break-system-packages --ignore-installed
+
+COPY --from=mapmaker /code/maps/cog.py /code/maps/variants.py /code/maps/detect.py /code/maps/terracotta_client.py /opt/mapmaker/maps/
+COPY --from=mapmaker /code/maps/ramps /opt/mapmaker/maps/ramps
 
 RUN mkdir -p /data/maps /data/cogs /data/db
 
+WORKDIR /code
 COPY ./code /code/
-RUN chmod +x /code/start.sh
+RUN chmod +x /code/start.sh /code/start-tiles.sh
+
+ARG VERSION=dev
+ENV MAPSERVER_VERSION=${VERSION}
 
 CMD ["/code/start.sh"]
+
+# `--target test` adds the tests; CI runs them before anything is pushed.
+FROM app AS test
+RUN pip install pytest==8.3.4 --break-system-packages
+COPY ./tests /tests/
+CMD ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "/tests"]
+
+# The default target.
+FROM app

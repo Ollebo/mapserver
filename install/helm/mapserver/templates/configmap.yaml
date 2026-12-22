@@ -5,9 +5,13 @@ metadata:
   labels:
     {{- include "mapserver.labels" . | nindent 4 }}
 data:
-  OLLEBO_SPACE_ID: {{ .Values.ollebo.spaceId | quote }}
+  PUBLIC_HOSTNAME: {{ .Values.publicHostname | default (ternary .Values.ingress.host "" .Values.ingress.enabled) | quote }}
+  OLLEBO_API: {{ .Values.ollebo.syncApiUrl | quote }}
   API: {{ .Values.ollebo.apiUrl | quote }}
+  OLLEBO_SPACE_ID: {{ .Values.ollebo.spaceId | quote }}
   TERRACOTTA_PUBLIC_URL: {{ .Values.terracotta.publicUrl | quote }}
   TERRACOTTA_DB_PATH: {{ .Values.terracotta.dbPath | quote }}
   TERRACOTTA_PROVIDER: {{ .Values.terracotta.provider | quote }}
-  TC_ALLOWED_ORIGINS_TILES: {{ .Values.terracotta.allowedOrigins | toJson | quote }}
+  CORS_ORIGINS: {{ join "," .Values.terracotta.allowedOrigins | quote }}
+  SCAN_INTERVAL: {{ .Values.scanner.intervalSeconds | quote }}
+  WORKER_CONCURRENCY: {{ .Values.scanner.concurrency | quote }}

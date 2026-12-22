@@ -1,0 +1,10 @@
+# Live-mounts ./code for developers. Not loaded unless you ask for it:
+#   docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up --build
+services:
+  map-server:
+    volumes:
+      - ./code:/code
+
+  terracotta:
+    volumes:
+      - ./code:/code

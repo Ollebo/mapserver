@@ -57,25 +57,25 @@ prompt() {
 }
 
 if [[ "$skip_prompts" -eq 0 ]]; then
-  echo "Paste values from your ollebo.com mapserver entry. Press enter to accept defaults."
+  echo "Paste values from your ollebo.com mapserver entry. Press enter to skip or accept defaults."
   echo
 
-  prompt OLLEBO_KEY        "OLLEBO_KEY (from ollebo.com — leave blank if you don't have one yet)" ""
-  prompt OLLEBO_SPACE_ID   "OLLEBO_SPACE_ID" "local"
-  prompt TERRACOTTA_PUBLIC_URL \
-                           "TERRACOTTA_PUBLIC_URL (browser-facing tile URL; use your ngrok/cloudflared https URL if exposing externally)" \
-                           "http://localhost:5001"
-  prompt API               "API (ollebo.com API base)" "https://www.ollebo.com/api"
+  prompt OLLEBO_SERVER_ID  "OLLEBO_SERVER_ID (from ollebo.com)" ""
+  prompt OLLEBO_KEY        "OLLEBO_KEY (from ollebo.com)" ""
+  prompt PUBLIC_HOSTNAME   "PUBLIC_HOSTNAME (e.g. abcde.ms.ollebo.com; blank for a local trial)" ""
+  prompt ADMIN_PASSWORD    "ADMIN_PASSWORD for the web UI (blank to generate one)" ""
+  if [[ -z "$ADMIN_PASSWORD" ]]; then
+    ADMIN_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
+    info "Admin password: $ADMIN_PASSWORD (saved in .env)"
+  fi
 
-  cat > "$env_file" <<EOF
-# Written by install/docker-install.sh
-OLLEBO_KEY=${OLLEBO_KEY}
-OLLEBO_SPACE_ID=${OLLEBO_SPACE_ID}
-TERRACOTTA_PUBLIC_URL=${TERRACOTTA_PUBLIC_URL}
-API=${API}
-TERRACOTTA_DB_PATH=/data/db/terracotta.sqlite
-TERRACOTTA_PROVIDER=sqlite
-EOF
+  (umask 077; printf '%s\n' \
+    "# Written by install/docker-install.sh" \
+    "ADMIN_PASSWORD=${ADMIN_PASSWORD}" \
+    "PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME}" \
+    "OLLEBO_SERVER_ID=${OLLEBO_SERVER_ID}" \
+    "OLLEBO_KEY=${OLLEBO_KEY}" > "$env_file")
+  chmod 600 "$env_file"
   ok "Wrote $env_file"
 fi
 
@@ -97,8 +97,7 @@ docker compose up -d --build
 echo
 ok "Mapserver is up."
 echo
-echo "  Web UI:           http://localhost:8888"
-echo "  Tile server:      http://localhost:5001"
+echo "  Web UI:           http://localhost/admin  (or https://<PUBLIC_HOSTNAME>/admin)"
 echo "  Drop .tif files:  $repo_root/maps/"
 echo
 echo "Stop with:    docker compose down"

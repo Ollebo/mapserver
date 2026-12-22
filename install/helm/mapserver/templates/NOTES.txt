@@ -2,39 +2,31 @@ OlleBo Mapserver installed as release: {{ .Release.Name }}
 
 {{- if .Values.ingress.enabled }}
 
-Tile server (public):
-  https://{{ .Values.ingress.host }}
-
-Make sure DNS for {{ .Values.ingress.host }} points at your Ingress controller's
-external IP, and that `terracotta.publicUrl` is set to the URL above.
-
+Public address:
+  Tiles:   https://{{ .Values.ingress.host }}/tiles
+  Health:  https://{{ .Values.ingress.host }}/healthz
 {{- if .Values.ingress.exposeUi }}
-
-WARNING: ingress.exposeUi is on. The web UI has no login, so anyone who can
-reach it can upload files and read the map key. Put authentication in front.
-{{- else }}
-
-The web UI is not public. Reach it with port-forward:
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "mapserver.fullname" . }} 8888:{{ .Values.service.flaskPort }}
-Then open http://localhost:8888
+  Web UI:  https://{{ .Values.ingress.host }}/admin
 {{- end }}
+
+Point DNS for {{ .Values.ingress.host }} at your Ingress controller's external IP.
 {{- else }}
 
-No Ingress was created. Reach the services with port-forward:
+No Ingress was created, so viewers can't reach the tiles. Enable one with
+--set ingress.enabled=true --set ingress.host=YOUR_HOSTNAME
+{{- end }}
 
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "mapserver.fullname" . }} 8888:{{ .Values.service.flaskPort }} 5001:{{ .Values.service.terracottaPort }}
+Web UI through port-forward:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "mapserver.fullname" . }} 8888:{{ .Values.service.flaskPort }}
+Then open http://localhost:8888/admin
 
-Then open:
-  Web UI:      http://localhost:8888
-  Tile server: http://localhost:5001
+{{- if not .Values.adminPassword }}
 
-For ollebo.com to reach this mapserver, you'll need to enable the Ingress
-(--set ingress.enabled=true --set ingress.host=YOUR_DOMAIN) and set
-terracotta.publicUrl to a publicly resolvable URL.
+NOTE: adminPassword is empty, so the web UI is turned off.
 {{- end }}
 
 {{- if not .Values.ollebo.key }}
 
-NOTE: ollebo.key is empty. The mapserver runs fine, but your maps won't appear
-on ollebo.com until you add a key with --set ollebo.key or on the Settings page.
+NOTE: ollebo.key is empty. Maps build and are served, but don't appear on
+ollebo.com until you set ollebo.serverId and ollebo.key.
 {{- end }}

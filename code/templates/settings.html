@@ -1,60 +1,29 @@
 {% extends 'base.html' %}
 {% block content %}
-<div class="max-w-2xl mt-6">
-  <h1 class="text-2xl font-semibold mb-4">Settings</h1>
-
-  {% if connected %}
-    <div class="mb-6 inline-flex items-center px-3 py-1.5 rounded-full bg-green-100 text-green-800 text-sm font-medium">
-      <span class="w-2 h-2 mr-2 rounded-full bg-green-500"></span>
-      Connected to ollebo.com{% if status_detail %} — {{ status_detail }}{% endif %}
-    </div>
-  {% else %}
-    <div class="mb-6 inline-flex items-center px-3 py-1.5 rounded-full bg-red-100 text-red-800 text-sm font-medium">
-      <span class="w-2 h-2 mr-2 rounded-full bg-red-500"></span>
-      Disconnected{% if status_detail %} — {{ status_detail }}{% endif %}
-    </div>
-  {% endif %}
-
-  {% if registered or failed %}
-    <p class="mb-6 text-sm text-gray-700">
-      Sent {{ registered or 0 }} map(s) to ollebo.com{% if failed %}. {{ failed }} failed; see the server log{% endif %}.
-    </p>
-  {% endif %}
-
-  <form method="post" action="/settings" class="space-y-6">
-    <div>
-      <label for="ollebo_key" class="block text-sm font-medium text-gray-900 mb-1">Map key</label>
-      <input
-        type="password"
-        id="ollebo_key"
-        name="ollebo_key"
-        value="{{ ollebo_key }}"
-        class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 p-2.5"
-        placeholder="Paste your map key" />
-      <p class="mt-1 text-xs text-gray-500">
-        Create a mapserver at <a href="https://www.ollebo.com/" class="text-blue-700 underline">ollebo.com</a> to obtain a key.
-      </p>
-    </div>
-
-    <div>
-      <label for="terracotta_public_url" class="block text-sm font-medium text-gray-900 mb-1">Public tile URL</label>
-      <input
-        type="url"
-        id="terracotta_public_url"
-        name="terracotta_public_url"
-        value="{{ terracotta_public_url }}"
-        class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 p-2.5"
-        placeholder="http://localhost:5001" />
-      <p class="mt-1 text-xs text-gray-500">
-        The URL where the terracotta tile server is reachable from the browser and from ollebo.com.
-      </p>
-    </div>
-
-    <button
-      type="submit"
-      class="focus:outline-none text-white bg-green-700 hover:bg-green-800 focus:ring-4 focus:ring-green-300 font-medium rounded-lg text-sm px-5 py-2.5">
-      Save
-    </button>
-  </form>
-</div>
+<h1>Settings</h1>
+<p>
+  <span class="status {{ status }}">{{ {'online': 'Connected', 'offline': 'Offline', 'unconfigured': 'Not set up'}.get(status, status) }}</span>
+  Last sync: {{ last_sync }}{% if pending %}, {{ pending }} waiting to be sent{% endif %}
+</p>
+{% if last_error %}<p class="error">Last error: {{ last_error }}</p>{% endif %}
+{% if legacy %}<p class="hint">Connected with a map key only. Add the server id to use the full sync (access, removals, status).</p>{% endif %}
+{% for error in errors %}<p class="error">{{ error }}</p>{% endfor %}
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label for="ollebo_server_id">Server id</label>
+  <input type="text" id="ollebo_server_id" name="ollebo_server_id" value="{{ saved.ollebo_server_id }}" placeholder="{{ in_use.server_id }}">
+  <label for="ollebo_key">Key</label>
+  <input type="password" id="ollebo_key" name="ollebo_key" autocomplete="off" placeholder="{{ masked_key or 'Paste your key' }}">
+  <p class="hint">{% if masked_key %}A key is set ({{ masked_key }}). Leave empty to keep it.{% else %}No key set.{% endif %}</p>
+  {% if masked_key %}<label><input type="checkbox" name="clear_key" value="1"> Forget the key saved here</label>{% endif %}
+  <label for="public_hostname">Public hostname</label>
+  <input type="text" id="public_hostname" name="public_hostname" value="{{ saved.public_hostname }}" placeholder="{{ in_use.hostname }}">
+  <p class="hint">HTTPS certificates follow the PUBLIC_HOSTNAME environment variable, not this field.</p>
+  <label for="ollebo_api">Ollebo API</label>
+  <input type="url" id="ollebo_api" name="ollebo_api" value="{{ saved.ollebo_api }}" placeholder="{{ in_use.api }}">
+  <label for="terracotta_public_url">Public tile URL (only if not https://hostname/tiles)</label>
+  <input type="url" id="terracotta_public_url" name="terracotta_public_url" value="{{ saved.terracotta_public_url }}" placeholder="{{ in_use.tiles }}">
+  <p class="hint">Tile URLs now start with {{ in_use.tiles }}</p>
+  <button>Save</button>
+</form>
 {% endblock %}
