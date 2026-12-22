@@ -1,38 +1,53 @@
 {% extends 'base.html' %}
+{% block head %}
+{% if variants %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+{% endif %}
+{% endblock %}
 {% block content %}
-<form class="w-full max-w-lg" action="/mapmaker" method="POST">
-    <div class="flex flex-wrap -mx-3 mb-6">
-      <div class="w-full md:w-1/2 px-3 mb-6 md:mb-0">
-        <label class="block uppercase tracking-wide text-gray-700 text-xs font-bold mb-2" for="grid-first-name">
-          Name of Map
-        </label>
-        <input class="appearance-none block w-full bg-gray-200 text-gray-700 border border-red-500 rounded py-3 px-4 mb-3 leading-tight focus:outline-none focus:bg-white" id="name" name="name" type="text" value="{{filename}}">
-        <p class="text-red-500 text-xs italic">Please fill out this field.</p>
-      </div>
-      <div class="w-full md:w-1/2 px-3">
-        <label class="block uppercase tracking-wide text-gray-700 text-xs font-bold mb-2" for="grid-last-name">
-          Location of Map
-        </label>
-        <input class="appearance-none block w-full bg-gray-200 text-gray-700 border border-gray-200 rounded py-3 px-4 leading-tight focus:outline-none focus:bg-white focus:border-gray-500" id="location" name="location" type="text" value="Stockholm">
-      </div>
-    </div>
-    <div class="flex flex-wrap -mx-3 mb-6">
-      <div class="w-full px-3">
-        <label class="block uppercase tracking-wide text-gray-700 text-xs font-bold mb-2" for="tags">
-          Tags
-        </label>
-        <input class="appearance-none block w-full bg-gray-200 text-gray-700 border border-gray-200 rounded py-3 px-4 mb-3 leading-tight focus:outline-none focus:bg-white focus:border-gray-500" id="tag"  name="tag" type="text" value="#mapserver">
-        <p class="text-gray-600 text-xs italic">Please use #tags </p>
-      </div>
-    </div>
-    <div class="flex flex-wrap -mx-3 mb-2">
+<h1>{{ meta.name }}</h1>
+<p><code>{{ map.path }}</code> <span class="status {{ map.status }}">{{ map.status }}</span></p>
+{% if map.error %}<p class="error">{{ map.error }}</p>{% endif %}
 
+{% if variants %}
+<label for="variant">View</label>
+<select id="variant">
+  {% for v in variants %}<option value="{{ v.tilesURL }}">{{ v.variant }}</option>{% endfor %}
+</select>
+<div id="preview"></div>
+<script>
+  const select = document.getElementById('variant');
+  const bbox = {{ bbox|tojson }};  // [[west, north], [east, south]]
+  const map = L.map('preview');
+  map.fitBounds([[bbox[1][1], bbox[0][0]], [bbox[0][1], bbox[1][0]]]);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              {maxZoom: 22, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(map);
+  const layer = L.tileLayer(select.value, {maxZoom: 22}).addTo(map);
+  select.addEventListener('change', () => layer.setUrl(select.value));
+</script>
+{% else %}
+<p>No preview until the map is built.</p>
+{% endif %}
 
-
-    </div>
-    <button type="button submit" class="focus:outline-none text-white bg-green-700 hover:bg-green-800 focus:ring-4 focus:ring-green-300 font-medium rounded-lg text-sm px-5 py-2.5 me-2 mb-2 dark:bg-green-600 dark:hover:bg-green-700 dark:focus:ring-green-800">Save</button>
-    <p>Render will take some time in the file is large. And we have now module to read the log this page  will stop / hang untill the file is uploaded</p>
-    <p>In the container log you can see the output</p>
-
-  </form>
-  {% endblock %}
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label for="name">Name</label>
+  <input type="text" id="name" name="name" maxlength="250" value="{{ meta.name }}" required>
+  <label for="tags">Tags</label>
+  <input type="text" id="tags" name="tags" maxlength="250" value="{{ meta.tags }}">
+  <label for="access">Access on Ollebo</label>
+  <select id="access" name="access">
+    <option value="private" {% if meta.access == 'private' %}selected{% endif %}>Private: members of your Space</option>
+    <option value="public" {% if meta.access == 'public' %}selected{% endif %}>Public: listed for everyone</option>
+  </select>
+  <p class="hint">This controls where Ollebo lists the map. The tiles themselves have no login: anyone with a tile URL can load them.</p>
+  <button>Save</button>
+</form>
+<form method="post" action="{{ url_for('admin.reprocess', map_id=map.map_id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <button>Build again</button>
+</form>
+{% endblock %}

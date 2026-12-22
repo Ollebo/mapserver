@@ -1,39 +1,65 @@
+# Caddy is the only service with published ports. Settings come from .env
+# (see .env.example).
 services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      - SITE_ADDRESS=${PUBLIC_HOSTNAME:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - map-server
+      - terracotta
+
   map-server:
     build:
       context: .
       dockerfile: Dockerfile_build
-    image: ollebo/mapserver
+    image: ${MAPSERVER_IMAGE:-ollebo/mapserver}
+    restart: unless-stopped
     volumes:
       - ./maps:/data/maps
       - ./cogs:/data/cogs
       - ./db:/data/db
-    ports:
-      - 8888:8080
     environment:
-      - API=${API:-https://www.ollebo.com/api}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME:-}
+      - HTTP_PORT=${HTTP_PORT:-80}
+      - OLLEBO_SERVER_ID=${OLLEBO_SERVER_ID:-}
       - OLLEBO_KEY=${OLLEBO_KEY:-}
+      - OLLEBO_API=${OLLEBO_API:-}
+      - API=${API:-}
       - OLLEBO_SPACE_ID=${OLLEBO_SPACE_ID:-local}
-      - TERRACOTTA_DB_PATH=${TERRACOTTA_DB_PATH:-/data/db/terracotta.sqlite}
-      - TERRACOTTA_PROVIDER=${TERRACOTTA_PROVIDER:-sqlite}
-      - TERRACOTTA_PUBLIC_URL=${TERRACOTTA_PUBLIC_URL:-http://localhost:5001}
-    depends_on:
-      - terracotta
+      - TERRACOTTA_PUBLIC_URL=${TERRACOTTA_PUBLIC_URL:-}
+      - TERRACOTTA_DB_PATH=/data/db/terracotta.sqlite
+      - TERRACOTTA_PROVIDER=sqlite
+      - TERRACOTTA_INTERNAL_URL=http://terracotta:5000
+      - SCAN_INTERVAL=${SCAN_INTERVAL:-60}
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-1}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-20480}
 
   terracotta:
+    image: ${MAPSERVER_IMAGE:-ollebo/mapserver}
     build:
       context: .
       dockerfile: Dockerfile_build
-    image: ollebo/mapserver
+    restart: unless-stopped
+    command: ["/code/start-tiles.sh"]
     volumes:
       - ./cogs:/data/cogs
       - ./db:/data/db
-    ports:
-      - 5001:5000
     environment:
-      - TERRACOTTA_DB_PATH=${TERRACOTTA_DB_PATH:-/data/db/terracotta.sqlite}
-      - TERRACOTTA_PROVIDER=${TERRACOTTA_PROVIDER:-sqlite}
-      - TC_DRIVER_PATH=${TERRACOTTA_DB_PATH:-/data/db/terracotta.sqlite}
-      - TC_ALLOWED_ORIGINS_TILES=["https://dash.ollebo.com","https://dash.northamlin.com"]
-    working_dir: /code
-    command: ["sh", "-c", "mkdir -p /data/db && python3 -c 'from mapmaker.maps import terracotta_client; terracotta_client.ensure_schema()' && exec gunicorn --bind 0.0.0.0:5000 --workers 4 terracotta.server.app:app"]
+      - PUBLIC_HOSTNAME=${PUBLIC_HOSTNAME:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - TERRACOTTA_DB_PATH=/data/db/terracotta.sqlite
+      - TERRACOTTA_PROVIDER=sqlite
+
+volumes:
+  caddy_data:
+  caddy_config:

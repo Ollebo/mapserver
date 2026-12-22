@@ -8,29 +8,37 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# Pairing with an ollebo.com space. `key` is stored in a Secret.
-# `spaceId` and `apiUrl` live in a ConfigMap.
+# The public name of this server, e.g. abcde.ms.ollebo.com as shown on
+# ollebo.com. Empty means ingress.host.
+publicHostname: ""
+
+# Password for the web UI at /admin, stored in a Secret. Empty turns the UI off.
+adminPassword: ""
+
+# Connection to your ollebo.com mapserver. serverId and key are stored in a Secret.
 ollebo:
-  # The key from the mapserver you created at ollebo.com. It decides which Space
-  # your maps appear in.
+  serverId: ""
   key: ""
-  spaceId: local
+  syncApiUrl: https://www.ollebo.com/api/mapserver-sync
+  # Only used when a key is set without a serverId (connections made before 0.2).
   apiUrl: https://www.ollebo.com/api
+  spaceId: local
+
+scanner:
+  intervalSeconds: 60
+  concurrency: 1
 
 terracotta:
-  # Browser-facing tile URL. Must be reachable from any viewer (including
-  # ollebo.com). When ingress.enabled=true, set this to https://<ingress.host>,
-  # with no path.
-  publicUrl: http://localhost:5001
+  # Only set this if tiles are not at https://<publicHostname>/tiles.
+  publicUrl: ""
   dbPath: /data/db/terracotta.sqlite
   # Tile server processes. Each one renders tiles in parallel with the others.
   workers: 4
   provider: sqlite
-  # Web pages allowed to load tiles. Terracotta's default is localhost only,
-  # which makes the ollebo.com dashboards fail with a CORS error.
-  allowedOrigins:
-    - https://dash.ollebo.com
-    - https://dash.northamlin.com
+  # Extra web pages allowed to load tiles, on top of *.ollebo.com,
+  # *.northamlin.com and this server's own host. Regular expressions or exact
+  # origins.
+  allowedOrigins: []
 
 # One Service exposes both container ports.
 service:
@@ -38,21 +46,18 @@ service:
   flaskPort: 8080
   terracottaPort: 5000
 
-# Optional public Ingress. It publishes the tile routes only. The web UI has no
-# login and can upload files and show the map key, so it stays private unless
-# you set exposeUi=true, and then only behind your own authentication.
+# Public Ingress. Tiles are served under /tiles, with the prefix stripped.
 ingress:
   enabled: false
   className: ""
+  # nginx or traefik: decides how /tiles is stripped. Empty follows className
+  # (traefik if it is "traefik", otherwise nginx).
+  controller: ""
   host: tiles.example.com
   tlsSecret: ""
   annotations: {}
+  # Also publish the web UI at /admin. It is behind adminPassword.
   exposeUi: false
-  paths:
-    flask: /
-    terracotta:
-      - /rgb
-      - /singleband
 
 # Three independent PVCs back the three data directories.
 persistence:

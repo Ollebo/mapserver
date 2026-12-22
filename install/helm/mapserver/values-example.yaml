@@ -1,0 +1,15 @@
+# A public install with cert-manager. Replace the host, password, id and key.
+#   helm install mapserver oci://ghcr.io/ollebo/charts/mapserver -f values-example.yaml
+publicHostname: abcde.ms.ollebo.com
+adminPassword: change-me-to-a-long-password
+ollebo:
+  serverId: your-server-id
+  key: your-key
+ingress:
+  enabled: true
+  className: nginx          # or traefik
+  host: abcde.ms.ollebo.com
+  tlsSecret: mapserver-tls  # created by cert-manager
+  exposeUi: true
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod

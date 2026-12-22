@@ -4,11 +4,11 @@ Host your own drone and satellite maps, and show them in [ollebo.com](https://ww
 
 You run the mapserver on your own machine or Kubernetes cluster. It turns GeoTIFF files into map tiles and serves them from your own servers. It tells ollebo.com which maps exist and where their tiles are, so they show up in your Space next to everything else. The map images stay on your servers. Viewers' browsers load the tiles straight from your server.
 
-> **You need your own authentication.** The mapserver has no login. Before you expose it to the internet, put it behind your own access control. See [Authentication is your job](#authentication-is-your-job).
+> **Your tiles have no login.** The web UI is behind an admin password, but anyone who has a tile URL can load the tiles. See [Access control](#access-control).
 
 ## What it does
 
-- **Turns GeoTIFFs into maps.** Upload a `.tif` in the web UI, or drop it in the maps folder. The mapserver detects what kind of image it is and builds the right views:
+- **Turns GeoTIFFs into maps.** Upload a `.tif` in the web UI, or drop it in the maps folder (subfolders too). The folder is watched: changed files are built again, and removed files take their maps with them. The mapserver detects what kind of image it is and builds the right views:
 
   | Source | Views it builds |
   |---|---|
@@ -17,52 +17,35 @@ You run the mapserver on your own machine or Kubernetes cluster. It turns GeoTIF
   | Elevation model (DEM) | `hillshade`, `color-relief`, `slope` |
 
 - **Serves map tiles.** Each view is served as standard XYZ tiles (`/{z}/{x}/{y}.png`). Tiles are rendered on request from Cloud-Optimized GeoTIFFs (COGs), so nothing is pre-generated.
-- **Connects to your ollebo.com Space with a map key.** Every finished map is listed in that Space, private to its members.
-- **Has a local viewer.** The built-in web UI shows each map with a view picker, so you can check a map before anyone else sees it.
+- **Connects to your ollebo.com Space** with a server id and key. Every finished map is listed there, private or public as you choose.
+- **Has a local viewer.** The web UI at `/admin` shows each map with a view picker, its status, and lets you set name, tags and access.
 
 ## How it works
 
 ```
-                    ┌──────────────── your infrastructure ────────────────┐
-                    │                                                     │
-  .tif upload ────► │  Web UI (Flask, :8080)                              │
-                    │    1. detect the image type                         │
-                    │    2. build COG views     ──►  /data/cogs           │
-                    │    3. add them to the tile store ──► /data/db       │
-                    │                                                     │
-                    │  Tile server (Terracotta, :5000)  ◄── tile requests │
-                    └───────────────┬─────────────────────────▲───────────┘
-                                    │ 4. register map         │ 5. browser loads
-                                    │    (name, bounds,       │    tiles directly
-                                    │    tile URL, views)     │    from your server
-                                    ▼                         │
-                         ollebo.com API ───── lists map ──► dash.ollebo.com
+                  ┌──────────────── your infrastructure ─────────────────────┐
+ .tif files ────► │ maps folder ─► worker: detect, build COGs ─► /data/cogs  │
+                  │                                                          │
+                  │ Caddy or Ingress: https://<your host>/                   │
+                  │   /tiles/...  ─► Terracotta (tiles)       ◄─ browsers    │
+                  │   /admin      ─► web UI (password)                       │
+                  │   /healthz    ─► health check                            │
+                  └───────────────┬──────────────────────────────────────────┘
+                                  │ name, bounds, tile URLs (never imagery)
+                                  ▼
+                       ollebo.com ── lists the map ──► dash.ollebo.com
 ```
 
-1. **Detect.** The mapserver opens the GeoTIFF and decides whether it is RGB, multispectral or an elevation model.
-2. **Build.** It runs GDAL to write one Cloud-Optimized GeoTIFF per view into `/data/cogs`.
-3. **Index.** It adds each COG to Terracotta's tile store (an SQLite file in `/data/db`).
-4. **Register.** It sends ollebo.com the map's name, bounds, views and public tile URL. It authenticates with your map key. Only this description is sent; the imagery never is.
-5. **View.** Members of your Space see the map in ollebo.com. Their browsers fetch the tiles from your public tile URL.
+1. **Scan.** Every `SCAN_INTERVAL` seconds the maps folder is read. A file is built once it has stopped changing, so half-copied files are left alone.
+2. **Build.** It detects whether the file is RGB, multispectral or an elevation model and writes Cloud-Optimized GeoTIFFs, using the same code as OlleBo's hosted service.
+3. **Serve.** Terracotta renders tiles from them on request.
+4. **Register.** ollebo.com gets the map's name, tags, access, bounds and tile URLs. Changes and removals follow. If ollebo.com can't be reached, they are queued and retried.
 
-The mapserver keeps working when ollebo.com can't be reached. Maps still build and show in the local viewer, and they are sent again the next time you save Settings or click Rescan.
+## Access control
 
-## Authentication is your job
-
-The mapserver has **no login and no access control of its own**. Plan for this before you install.
-
-**The web UI (port 8080)** can upload files, rebuild maps and show your map key. Never expose it publicly. Keep it on a private network, a VPN, or a `kubectl port-forward`. If people need it remotely, put it behind your own sign-in, for example oauth2-proxy, Cloudflare Access, your Ingress controller's authentication, or your company's SSO gateway. The Helm chart keeps the UI off the Ingress unless you set `ingress.exposeUi=true`.
-
-**The tile server (port 5000)** has to be reachable by the browsers of everyone who views your maps. Anyone who can reach it and knows a map's tile URL can load its tiles. ollebo.com only lists your maps to members of your Space, but it does not protect the tile server itself.
-
-The ollebo.com map viewer fetches your tiles without cookies or login headers, so a login page in front of the tile server will stop tiles from showing. Protect the tile server with network-level rules instead:
-- an IP allowlist for your offices
-- a VPN that your viewers are connected to
-- a firewall or network policy
-
-If none of that fits, at least treat the tile hostname as unlisted.
-
-You are responsible for securing your installation and the data on it.
+- **Web UI.** `/admin` needs `ADMIN_PASSWORD`. Without one the UI is turned off.
+- **Tiles.** They have **no login**. Anyone who can reach the server and knows a tile URL can load it. "Private" on a map means ollebo.com only lists it to members of your Space; it doesn't protect the tiles. To protect them, use network rules (IP allowlist, VPN, firewall). A login page in front of the tiles stops them from showing on ollebo.com.
+- Terracotta's own port is never published, and its listing endpoints aren't routed.
 
 ## Need help hosting it?
 
@@ -72,79 +55,65 @@ If you'd rather not run it yourself, our partner **[Ankra](https://ankra.io)** c
 
 ## Quick start: Docker
 
-For one machine, a trial, or a small install.
-
 ```sh
 git clone https://github.com/ollebo/mapserver.git
 cd mapserver
 bash install/docker-install.sh
 ```
 
-The script checks for `docker` and `docker compose`. It asks for your map key and public tile URL and writes them to `.env`. Then it creates the `maps/`, `cogs/` and `db/` folders and starts the stack.
+The script asks for your server id, key, public hostname and an admin password, writes `.env` and starts the stack. Open `http://localhost/admin`, or `https://<your host>/admin`, and upload a `.tif` or copy files into `maps/`.
 
-Open `http://localhost:8888` and upload a `.tif`. The tiles are on `http://localhost:5001`.
+**Going public.** Set `PUBLIC_HOSTNAME` in `.env` to the address ollebo.com shows for your mapserver. Point its DNS at your external IP and **open ports 80 and 443** to this machine. Caddy then gets and renews a Let's Encrypt certificate by itself. Without a hostname the server speaks plain HTTP and is only good for trying out.
 
 - **Change settings:** edit `.env`, then run `docker compose up -d`.
 - **Stop:** `docker compose down`.
 - **Your files:** they stay in `maps/`, `cogs/` and `db/`.
 
-`docker-compose.override.yaml` mounts `./code` into the containers for live editing. Docker Compose loads it automatically. Delete it if you only want to run the built image.
+### Upgrading from 0.1
+
+- The ports `8888` and `5001` are gone. Everything is on 80 and 443 (`HTTP_PORT`, `HTTPS_PORT`). If you had your own proxy in front of port 5001, point it at this server's port 80 instead; the old `/rgb` and `/singleband` paths still work.
+- Set `ADMIN_PASSWORD`, or the web UI stays off.
+- Maps are built once more on first start. Their ids stay the same.
+- `docker-compose.override.yaml` is now `docker-compose.dev.yaml` and is no longer loaded by itself.
+- A setup with only a map key keeps working. Add the server id to get access settings, removals and status on ollebo.com.
 
 ## Install: Kubernetes (Helm)
 
-For a permanent install with a public tile hostname.
+Copy [values-example.yaml](install/helm/mapserver/values-example.yaml), fill it in, then:
 
 ```sh
 helm install mapserver oci://ghcr.io/ollebo/charts/mapserver \
-  --namespace mapserver --create-namespace \
-  --set ollebo.key=YOUR_MAP_KEY \
-  --set ingress.enabled=true \
-  --set ingress.host=tiles.example.com \
-  --set ingress.tlsSecret=tiles-example-com-tls \
-  --set terracotta.publicUrl=https://tiles.example.com
+  --namespace mapserver --create-namespace -f my-values.yaml
 ```
 
-What the chart creates:
-- One pod with two containers: the web UI and the tile server.
-- Three persistent volumes, for `maps`, `cogs` and `db`.
-- One Service.
-- An optional Ingress that publishes only the tile routes (`/rgb`, `/singleband`).
-
-The chart runs a single replica, because the tile store is SQLite on `ReadWriteOnce` volumes.
-
-To reach the web UI:
-
-```sh
-kubectl -n mapserver port-forward svc/mapserver 8888:8080
-```
-
-Then open `http://localhost:8888`. `helm get notes mapserver -n mapserver` prints the same command and your tile URL.
-
-The full value reference is in [install/helm/mapserver/README.md](install/helm/mapserver/README.md) and [values.yaml](install/helm/mapserver/values.yaml).
+The chart runs one pod (web UI with worker, and the tile server), three volumes, and an Ingress for nginx or Traefik with TLS from your cluster, for example cert-manager. See the [chart README](install/helm/mapserver/README.md).
 
 ## Connecting to ollebo.com
 
-1. Sign in at [ollebo.com](https://www.ollebo.com). Open the Space where the maps should appear, and create a mapserver. Creating one needs the Pro or Full plan. You get a **map key**.
-2. Give the key to the mapserver. Either set `OLLEBO_KEY` or `ollebo.key` at install, or paste it on the **Settings** page.
-3. Set the **public tile URL** to the address viewers' browsers will use, e.g. `https://tiles.example.com`.
-4. Save Settings. The page shows **Connected to ollebo.com — _mapserver_ in _space_**, and every map already built is sent to the Space.
+1. Sign in at [ollebo.com](https://www.ollebo.com), open the Space where the maps should appear and create a mapserver (Pro or Full plan). You get a **server id**, a **key** and an **address**.
+2. Set `OLLEBO_SERVER_ID`, `OLLEBO_KEY` and `PUBLIC_HOSTNAME` (the address), at install or on the Settings page. ollebo.com only accepts tile URLs on that address.
+3. The Settings page shows **Connected**, the last sync and the last error.
 
-From then on, each new map is sent when it finishes. When you change the public tile URL, save Settings again; the maps keep their place in ollebo.com and get the new address.
-
-If the status says **Map key not accepted**, the key is wrong or its mapserver was deleted on ollebo.com. If it says **Can't reach ollebo.com**, check outbound HTTPS from the server.
-
-The map key gives full control over that mapserver's maps on ollebo.com. Keep it secret. If it leaks, regenerate it on ollebo.com and paste the new one on the Settings page.
+The key controls this server's maps on ollebo.com. Keep it secret; if it leaks, regenerate it there.
 
 ## Configuration
 
 | Variable | Helm value | Default | What it does |
 |---|---|---|---|
-| `OLLEBO_KEY` | `ollebo.key` | _(empty)_ | Your map key. A key saved on the Settings page takes priority. |
-| `TERRACOTTA_PUBLIC_URL` | `terracotta.publicUrl` | `http://localhost:5001` | Tile address that viewers' browsers use. |
-| `API` | `ollebo.apiUrl` | `https://www.ollebo.com/api` | ollebo.com API. |
-| `OLLEBO_SPACE_ID` | `ollebo.spaceId` | `local` | Folder name for your maps inside the local tile store. It doesn't need to match ollebo.com. |
-| `TERRACOTTA_DB_PATH` | `terracotta.dbPath` | `/data/db/terracotta.sqlite` | Location of the tile store. |
-| `TC_ALLOWED_ORIGINS_TILES` | `terracotta.allowedOrigins` | `dash.ollebo.com`, `dash.northamlin.com` | Websites allowed to load your tiles (CORS). |
+| `ADMIN_PASSWORD` | `adminPassword` | _(empty: UI off)_ | Password for `/admin`. |
+| `PUBLIC_HOSTNAME` | `publicHostname` | _(empty)_ | Public name. Gives the certificate and the tile URLs `https://<host>/tiles`. |
+| `OLLEBO_SERVER_ID` | `ollebo.serverId` | _(empty)_ | From ollebo.com. |
+| `OLLEBO_KEY` | `ollebo.key` | _(empty)_ | From ollebo.com. |
+| `OLLEBO_API` | `ollebo.syncApiUrl` | `https://www.ollebo.com/api/mapserver-sync` | Sync API. |
+| `SCAN_INTERVAL` | `scanner.intervalSeconds` | `60` | Seconds between scans of the maps folder. |
+| `WORKER_CONCURRENCY` | `scanner.concurrency` | `1` | Maps built at the same time. |
+| `MAX_UPLOAD_MB` | | `20480` | Largest upload through the web UI. |
+| `TERRACOTTA_PUBLIC_URL` | `terracotta.publicUrl` | _(from hostname)_ | Only if tiles are elsewhere. |
+| `CORS_ORIGINS` | `terracotta.allowedOrigins` | | Extra sites allowed to load tiles, comma separated. `*.ollebo.com`, `*.northamlin.com` and your host are always allowed. |
+| `HTTP_PORT`, `HTTPS_PORT` | | `80`, `443` | Published ports (Docker). |
+| `API`, `OLLEBO_SPACE_ID` | `ollebo.apiUrl`, `ollebo.spaceId` | | Only for key-only setups from 0.1. |
+
+Server id, key, hostname, API address and tile URL can also be set on the Settings page; a value saved there wins.
 
 ## Storage
 
@@ -152,35 +121,39 @@ The map key gives full control over that mapserver's maps on ollebo.com. Keep it
 |---|---|---|
 | `maps/` | `/data/maps` | Your source GeoTIFFs. |
 | `cogs/` | `/data/cogs` | Generated views, as `<space>/<map>/<variant>.tif`. |
-| `db/` | `/data/db` | Terracotta's tile store and the Settings page values. |
+| `db/` | `/data/db` | Terracotta's tile store, and the mapserver's file list, settings and sync queue. |
 
-Back up `maps/` and `db/`. `cogs/` can be rebuilt from `maps/` with Rescan.
+Back up `maps/` and `db/`. `cogs/` can be rebuilt with **Build again** on each map.
 
 ## Development
 
 ```
 code/
-  start.py              Flask routes: home, upload, map viewer, rescan, settings
-  start.sh              Container start: prepare the database, scan /data/maps, start gunicorn
-  config.py             Settings storage (SQLite)
-  ollebo.py             Calls to the ollebo.com API using the map key
-  listMaps.py           Lists maps for the home page
-  mapmaker/
-    makingGeotiff.py    Build pipeline and syncing with ollebo.com
-    maps/               Image detection, COG building, view definitions, Terracotta client
-  templates/, public/   Web UI
-install/
-  docker-install.sh     Interactive Docker install
-  helm/mapserver/       Helm chart
+  start.py         Web app: /admin and /healthz
+  worker.py        Background process: runs scanner, processor and sync
+  scanner.py       Watches the maps folder
+  processor.py     Builds one map
+  sync.py          Hello, heartbeat, queue and reconcile with ollebo.com
+  ollebo.py        HTTP clients for ollebo.com
+  tiles.py         Terracotta registration and tile URLs
+  tileserver.py    Terracotta app with the CORS allowlist
+  store.py         SQLite state
+  config.py        Settings
+tests/             pytest, and e2e.sh (docker compose end to end)
+install/           docker-install.sh and the Helm chart
 ```
 
-The code under `code/mapmaker/maps/` is shared with OlleBo's hosted `map-maker` service. Port changes to both.
+The image-processing code (`cog.py`, `variants.py`, `detect.py`, `terracotta_client.py`) is not in this repo. `Dockerfile_build` copies it from the `ghcr.io/ollebo/map-maker` image at the commit in `MAPMAKER_SHA`. To bump it, put the commit of a newer map-maker build on `main` there, check that `rasterio` and `terracotta` in `code/requirements.txt` still match map-maker's, and run the tests.
 
-Run locally with `docker compose up --build`. The override file mounts `./code`, so Python changes apply when the containers restart.
+```sh
+docker build -f Dockerfile_build --target test -t mapserver:test . && docker run --rm mapserver:test
+bash tests/e2e.sh
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up --build   # live code
+```
 
 ## Releases
 
-CI (`.github/workflows/docker-publish.yml`) builds the image and lints the chart on every pull request and push to `main`:
+CI (`.github/workflows/docker-publish.yml`) runs the tests, builds the image and lints the chart on every pull request and push to `main`:
 
 | Published to | Tag | When |
 |---|---|---|
@@ -190,7 +163,6 @@ CI (`.github/workflows/docker-publish.yml`) builds the image and lints the chart
 
 ## Known limitations
 
-- **No authentication.** See [Authentication is your job](#authentication-is-your-job).
-- **Maps deleted on ollebo.com come back.** They return the next time you save Settings or click Rescan. To keep a map off ollebo.com, also delete its source file from `maps/`. Syncing then skips that map and counts it as failed.
+- **Tiles have no login.** See [Access control](#access-control).
+- **Maps deleted on ollebo.com come back** at the next restart or Rescan. Remove the source file to remove a map.
 - **Single replica.** SQLite and `ReadWriteOnce` volumes mean one pod at a time.
-- **Builds run inside the upload request.** A large GeoTIFF can take minutes, and the page waits until the build finishes.

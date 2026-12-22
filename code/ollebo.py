@@ -1,71 +1,130 @@
-"""Client for dw's /api/selfhosted API, authenticated by the mapserver key.
+"""Clients for the two Ollebo APIs a mapserver can connect to.
 
-A failure here must never stop the server working locally, so callers get a
-result or a False back, and nothing raises.
+SyncClient is dw's /api/mapserver-sync (server id + key). LegacyClient is the
+older /api/selfhosted (map key only), kept so existing installs stay connected.
 """
+from urllib.parse import quote
+
 import requests
 
 import config
 
 
-TIMEOUT = 10
+TIMEOUT = 15
 
 
-def _request(method, path, **kwargs):
-    return requests.request(
-        method,
-        "{0}/selfhosted{1}".format(config.api_url().rstrip("/"), path),
-        headers={"Authorization": "Bearer " + config.ollebo_key()},
-        timeout=TIMEOUT,
-        **kwargs
-    )
+class ApiError(Exception):
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def unreachable(self):
+        """Worth stopping a whole pass for: nothing else would get through."""
+        return self.status is None or self.status in (401, 403, 429) or self.status >= 500
 
 
-def check_connection():
-    """Return (connected, detail), where detail is for showing to the user."""
-    if not config.ollebo_key():
-        return False, "No map key configured"
-    try:
-        resp = _request("GET", "/self")
-    except requests.RequestException as e:
-        return False, "Can't reach ollebo.com: {0}".format(e.__class__.__name__)
-    if resp.status_code == 401:
-        return False, "Map key not accepted"
-    if resp.status_code != 200:
-        return False, "HTTP {0}".format(resp.status_code)
-    try:
-        body = resp.json()
-        return True, "{0} in {1}".format(body["mapserver"]["name"], body["space"]["slug"])
-    except (ValueError, KeyError, TypeError):
-        return False, "Unexpected response from ollebo.com"
+class _Client:
+    def __init__(self, base, authorization):
+        self.base = base.rstrip("/")
+        self.headers = {"Authorization": authorization}
+
+    def request(self, method, path, body=None):
+        try:
+            resp = requests.request(
+                method, self.base + path, headers=self.headers, json=body,
+                timeout=TIMEOUT, allow_redirects=False,
+            )
+        except requests.RequestException as e:
+            raise ApiError("Can't reach Ollebo: {0}".format(e.__class__.__name__))
+        if resp.status_code == 401:
+            raise ApiError("Key not accepted", 401)
+        if not 200 <= resp.status_code < 300:
+            raise ApiError(
+                "{0} {1}: HTTP {2} {3}".format(method, path, resp.status_code, resp.text[:200]),
+                resp.status_code,
+            )
+        try:
+            return resp.json() if resp.content else {}
+        except ValueError:
+            raise ApiError("Unexpected response from Ollebo", resp.status_code)
 
 
-def _send(method, path, what, **kwargs):
-    if not config.ollebo_key():
-        return False
-    try:
-        resp = _request(method, path, **kwargs)
-    except requests.RequestException as e:
-        print("ollebo: {0} failed: {1}".format(what, e.__class__.__name__))
-        return False
-    if not resp.ok:
-        print("ollebo: {0} failed: HTTP {1}".format(what, resp.status_code))
-    return resp.ok
+class SyncClient(_Client):
+    def __init__(self, base, server_id, key):
+        super().__init__(base, "Mapserver {0}:{1}".format(server_id, key))
+
+    def hello(self):
+        body = self.request("POST", "/hello", {})
+        if not isinstance(body, dict) or not body.get("spaceId"):
+            raise ApiError("Unexpected response from Ollebo")
+        return {
+            "space_id": str(body["spaceId"]),
+            "hostname": body.get("hostname") or "",
+            "allowed_origins": body.get("allowedOrigins") or [],
+        }
+
+    def heartbeat(self, version, map_count, disk_usage):
+        self.request("POST", "/heartbeat", {
+            "version": version, "mapCount": map_count, "diskUsage": disk_usage,
+        })
+
+    def put_map(self, map_id, payload):
+        self.request("PUT", "/maps/" + quote(map_id, safe=""), payload)
+
+    def delete_map(self, map_id):
+        try:
+            self.request("DELETE", "/maps/" + quote(map_id, safe=""))
+        except ApiError as e:
+            if e.status != 404:
+                raise
+
+    def list_refs(self):
+        """externalRefs Ollebo holds for this server."""
+        body = self.request("GET", "/maps")
+        items = body.get("maps", []) if isinstance(body, dict) else body
+        refs = set()
+        for item in items or []:
+            if isinstance(item, str):
+                refs.add(item)
+            elif isinstance(item, dict) and item.get("externalRef"):
+                refs.add(item["externalRef"])
+        return refs
 
 
-def save_public_url():
-    return _send(
-        "PATCH",
-        "/self",
-        "saving public URL",
-        json={"url": config.terracotta_public_url()},
-    )
+class LegacyClient(_Client):
+    def __init__(self, base, key):
+        super().__init__(base + "/selfhosted", "Bearer " + key)
+
+    def hello(self):
+        body = self.request("GET", "/self")
+        try:
+            hostname = body["mapserver"].get("hostname") or ""
+        except (KeyError, TypeError, AttributeError):
+            raise ApiError("Unexpected response from Ollebo")
+        # This API takes the tile address from the server.
+        self.request("PATCH", "/self", {"url": config.tile_base_url()})
+        return {"space_id": "", "hostname": hostname, "allowed_origins": []}
+
+    def heartbeat(self, version, map_count, disk_usage):
+        self.request("GET", "/self")
+
+    def put_map(self, map_id, payload):
+        self.request("PUT", "/maps/" + quote(map_id, safe=""), {
+            k: payload[k] for k in ("name", "tags", "tilesURL", "variants", "mapData")
+        })
+
+    def delete_map(self, map_id):
+        print("ollebo: {0} removed here; delete it on ollebo.com too".format(map_id))
+
+    def list_refs(self):
+        return set()
 
 
-def register_map(map_id, payload):
-    return _send(
-        "PUT",
-        "/maps/{0}".format(requests.utils.quote(map_id, safe="")),
-        "registering {0}".format(map_id),
-        json=payload,
-    )
+def client():
+    """The client for the current settings, or None when not connected to Ollebo."""
+    if not config.key():
+        return None
+    if config.legacy_mode():
+        return LegacyClient(config.api_url(), config.key())
+    return SyncClient(config.api_url(), config.server_id(), config.key())

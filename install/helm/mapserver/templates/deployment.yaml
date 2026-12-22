@@ -15,6 +15,10 @@ spec:
     metadata:
       labels:
         {{- include "mapserver.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Restart when the configuration changes.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
     spec:
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
@@ -46,7 +50,7 @@ spec:
             - -c
             - |
               mkdir -p /data/db &&
-              python3 -c 'from mapmaker.maps import terracotta_client; terracotta_client.ensure_schema()'
+              python3 -c 'from maps import terracotta_client; terracotta_client.ensure_schema()'
           envFrom:
             - configMapRef:
                 name: {{ include "mapserver.fullname" . }}
@@ -65,6 +69,12 @@ spec:
             - name: flask
               containerPort: 8080
               protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: flask
+            timeoutSeconds: 5
+            failureThreshold: 6
           envFrom:
             - configMapRef:
                 name: {{ include "mapserver.fullname" . }}
@@ -88,18 +98,14 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          workingDir: /code
-          command:
-            - sh
-            - -c
-            - exec gunicorn --bind 0.0.0.0:5000 --workers {{ .Values.terracotta.workers }} terracotta.server.app:app
+          command: ["/code/start-tiles.sh"]
           ports:
             - name: terracotta
               containerPort: 5000
               protocol: TCP
           env:
-            - name: TC_DRIVER_PATH
-              value: {{ .Values.terracotta.dbPath | quote }}
+            - name: TILE_WORKERS
+              value: {{ .Values.terracotta.workers | quote }}
           envFrom:
             - configMapRef:
                 name: {{ include "mapserver.fullname" . }}
